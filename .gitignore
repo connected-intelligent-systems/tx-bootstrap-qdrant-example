@@ -1,0 +1,14 @@
+.env
+**/.env
+.DS_Store
+__pycache__/
+.venv/
+.ruff_cache/
+**/dist/
+**/dist-server/
+**/.mypy_cache/
+**/.pytest_cache/
+**/coverage/
+**/.tmp/
+**/*.tsbuildinfo
+*.py[cod]
