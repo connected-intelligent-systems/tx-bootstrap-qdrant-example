@@ -1,164 +1,111 @@
 # Qdrant Dataspace Example
 
-A standalone example for testing Qdrant data exchange with
-[`tx-bootstrap`](https://github.com/connected-intelligent-systems/tx-bootstrap).
-It starts an operator, a provider, a consumer, and a private Qdrant instance.
+Run a local operator, provider, consumer and private Qdrant database with
+[tx-bootstrap v0.7.0](https://github.com/connected-intelligent-systems/tx-bootstrap/tree/v0.7.0).
+The provider offers Qdrant vector search through EDC. The consumer negotiates
+access, starts an HTTP pull transfer and queries the collection through its
+own authenticated data proxy.
 
-The provider publishes Qdrant's Query API as an EDC asset. The consumer
-discovers it, negotiates a contract, starts a transfer, and queries Qdrant
-through the participant's authenticated data proxy.
+## Start the demo
 
-## Run the example
+Use Docker with BuildKit and a recent Docker Compose plugin. ARM hosts need
+x86-64 emulation for the AMD64 services. The federated catalog builds natively
+so the SPARQL sandbox can run on both ARM64 and AMD64. The Python
+client needs Python 3.9 or newer and only uses the standard library.
 
-You need Docker Desktop or Docker Engine with Compose v2 and Python 3.9 or
-newer. Start the dataspace:
+From this directory, run
 
-```text
-docker compose up -d
-```
-
-Compose pulls all images and automatically creates the databases, participants,
-Qdrant demo collection, asset, policies, and contract definition. Follow the
-bootstrap log until it reports completion:
-
-```text
+```sh
+docker compose up -d --build
 docker compose logs -f bootstrap
 ```
 
-The first run downloads the images and can take a few minutes.
+Compose fetches the pinned tx-bootstrap source commit from GitHub and builds
+seven images locally, including the EDC control plane and base data plane.
+No separate checkout or registry login is needed. The provider and consumer
+share the same builds. Docker pulls third-party images from their upstream
+registries. Allow several minutes for the initial build and startup.
 
-### 1. Request access in the consumer portal
+Wait for **Bootstrap complete.** The bootstrap job creates the demo collection
+with three vectors, publishes the asset and policies, and onboards both
+participants. It exits after setup. Run `docker compose ps -a` to see its
+exit status and `docker compose logs bootstrap` to check its progress.
 
-Open the [consumer portal](http://localhost:19283), then:
+**Upgrading the original demo.** Stop the previous example with
+`docker compose down` from its old checkout to free the ports. This version
+uses the project name `tx-bootstrap-qdrant-v07` and creates fresh volumes.
+Leave the old volumes separate and create new agreements, transfers and API
+keys. Remove any old `COMPOSE_PROJECT_NAME` override from your environment.
 
-1. Open **Discover Data** and search for `Qdrant`.
-2. Open **Qdrant Demo Vector Search** and select **Start Negotiation**.
-3. Select the offered policy and confirm the negotiation.
-4. Wait on the **Data access** page until the agreement is active.
-5. Select **Use Data**, choose **Use through HTTP endpoint (recommended)**,
-   and save the transfer.
-6. Open the **Transfers** tab and wait for the transfer to reach `STARTED` or
-   `COMPLETED`.
+## 1. Request access in the consumer portal
 
-This is the normal dataspace control-plane flow: catalog discovery, contract
-negotiation, agreement, and transfer creation happen through the consumer.
+Open the [consumer portal](http://localhost:19283) and sign in with **admin**
+and **local-admin-password**. The provider portal uses the same credentials.
 
-### 2. Create a consumer API key
+1. Open **Discover data** and search for `Qdrant`. If the offer has not
+   appeared yet, allow a little time for the catalog to refresh.
+2. Open **Qdrant Demo Vector Search**, select the offered policy and confirm
+   the negotiation.
+3. In **Data access**, wait for the agreement to become active.
+4. Start a transfer using **Use through HTTP endpoint (recommended)**.
+5. In **Transfers**, wait for `STARTED` or `COMPLETED` and copy the transfer
+   process ID. The agreement ID and the asset ID serve different purposes.
 
-In the consumer portal, open **Settings → API Clients**, create a client named
-`qdrant-local-client`, and select these scopes:
+## 2. Create a consumer API key
 
-```text
-data:proxy
-```
+In **Settings → API clients**, create a client named `qdrant-local-client`
+with just the `data:proxy` scope. Copy its `txb_...` key when it appears.
+The portal displays it only once.
 
-Copy the generated `txb_...` key when it is shown. The portal displays the full
-key only once. This is a consumer API key; the provider's Qdrant API key remains
-private and is never shared through the dataspace.
+## 3. Query Qdrant
 
-### 3. Query Qdrant through the dataspace
-
-Copy the transfer process ID from the completed portal flow, then run the local
-consumer with that specific ID:
-
-```text
-python app/query_qdrant.py <transfer-process-id>
-```
-
-Paste the consumer API key when prompted. The script sends the vector query to
-the consumer participant's v0.1.6 data proxy. The participant resolves and
-refreshes the transfer's EDR without exposing its endpoint or authorization to
-the script.
-
-For non-interactive use, the client also reads the consumer key from
-`TXB_API_KEY`:
+Replace `<transfer-process-id>` with the ID from step 1. Paste the consumer
+API key at the prompt.
 
 ```sh
-TXB_API_KEY=txb_... python app/query_qdrant.py <transfer-process-id>
+python3 app/query_qdrant.py "<transfer-process-id>"
 ```
 
-The prompt is preferable for manual use because it keeps the key out of shell
-history.
+The default vector returns three points with `vehicle-001` first. Try a
+different vector to get `vehicle-002` first and limit the result to two points.
 
-Change the query without editing the script:
-
-```text
-python app/query_qdrant.py <transfer-process-id> --vector 0.18,0.12,0.28 --limit 2
+```sh
+python3 app/query_qdrant.py "<transfer-process-id>" --vector 0.18,0.12,0.28 --limit 2
 ```
 
-The client uses only Python's standard library. It works the same way on
-Windows, macOS, and Linux and requires no package installation. Windows users
-with the Python Launcher can use `py app/query_qdrant.py` instead.
+On Windows you can use `py` in place of `python3`. For automation, the
+client reads `TXB_API_KEY` from the environment.
 
-## Explore the participant API
+The client sends a POST request to the consumer's `/api/data/{transferProcessId}`
+endpoint. The participant resolves and refreshes the endpoint data reference
+(EDR) internally. The provider data plane adds the Qdrant API key before
+calling the Query API. Qdrant has no host port and is attached only to the
+provider backend network.
 
-Swagger UI starts with the stack at [http://localhost:18080](http://localhost:18080).
-Use the server selector to switch between the consumer and provider participant
-APIs. Select **Authorize** and paste the appropriate participant `txb_...` API
-key without a `Bearer` prefix before trying protected operations.
+## Explore the API
 
-The committed [OpenAPI specification](openapi/participant-api.openapi.json) is
-copied from the current
-[tx-bootstrap participant API](https://github.com/connected-intelligent-systems/tx-bootstrap/blob/main/apps/participant-portal/server/src/openapi/participant-api.openapi.json).
-Its original relative server entry is replaced with `/consumer` and `/provider`
-so Swagger UI can proxy both APIs without browser CORS configuration.
+[Swagger UI](http://localhost:18080) lists both participant APIs. Select
+the consumer or provider server, choose **Authorize** and paste a scoped API
+key for that participant without the `Bearer` prefix. See [API.md](API.md)
+for a complete exchange using curl and jq.
 
-## Architecture
+The bundled [OpenAPI document](openapi/participant-api.openapi.json) adapts
+the [tx-bootstrap v0.7.0 participant API](https://github.com/connected-intelligent-systems/tx-bootstrap/blob/v0.7.0/apps/participant-portal/server/src/openapi/participant-api.openapi.json).
+The example replaces the server list with `/consumer` and `/provider` for the
+local Swagger proxy. The document retains its [Apache 2.0 license](openapi/Apache-2.0.txt)
+and [Eclipse Tractus-X notices](openapi/Tractus-X-NOTICE.txt).
 
-```text
-consumer EDC
-    │  catalog, negotiation, transfer
-    ▼
-consumer participant data proxy
-    │  internal EDR resolution and authorization
-    ▼
-provider EDC data plane
-    │  authenticated POST request
-    ▼
-Qdrant Query API
-    └─ collection: tx-bootstrap-demo
-```
+## Configuration and cleanup
 
-Qdrant has no host port and is attached only to the provider backend network.
-Its API key stays in the provider's private EDC data address. The consumer
-application sees neither that credential nor the short-lived EDR authorization.
+The defaults work without an environment file. Copy [.env.example](.env.example)
+to `.env` to change `QDRANT_COLLECTION`, `QDRANT_ASSET_ID` or the local demo
+key. To build from a matching source checkout, set
+`TX_BOOTSTRAP_CONTEXT=../tx-bootstrap` and run the build command again.
 
-All application services use published images. The first-party services come
-from `ghcr.io/connected-intelligent-systems/tx-bootstrap-*`; Qdrant,
-PostgreSQL, Vault, Nginx, Alpine, and the Tractus-X services use their official
-images.
-
-## Configuration
-
-The committed defaults work as-is. Docker Compose automatically reads a file
-named `.env` when present. Use [.env.example](.env.example) as the template if
-you want to change a default.
-
-Common overrides are:
-
-- `TX_BOOTSTRAP_VERSION` for another published tx-bootstrap image tag;
-- `TX_BOOTSTRAP_PLATFORM` if the published images support a different platform;
-- `QDRANT_COLLECTION` and `QDRANT_ASSET_ID` for the demo resource names.
-
-Use the Python client's `--vector` and `--limit` options to change a query.
-
-After changing provider-side settings, recreate the local data:
-
-```text
-docker compose down --volumes
-docker compose up -d
-```
-
-## Useful Compose commands
-
-```text
-docker compose ps -a
-docker compose logs -f
-docker compose down
-docker compose down --volumes
-```
-
-The last command also deletes all PostgreSQL, Vault, and Qdrant demo data.
+Stop the example and preserve its data with `docker compose down`.
+Use `docker compose down --volumes` only for a fresh demo. It deletes this
+project's PostgreSQL databases, Vault state, catalog caches and Qdrant data.
+A fresh demo is recommended after changing the provider resource names.
 
 ## Local URLs
 
@@ -173,10 +120,5 @@ The last command also deletes all PostgreSQL, Vault, and Qdrant demo data.
 | Consumer scoped API     | `http://localhost:19282` |
 | Consumer public gateway | `http://localhost:19284` |
 
-Both local portals open without a login. This intentionally insecure mode is
-limited to the loopback-bound development gateways in this example.
-
-See [API.md](API.md) for the equivalent low-level API calls.
-
-This topology and its committed credentials are for isolated local development
-only.
+This example binds published ports to loopback. Its committed credentials
+and development settings are for isolated local use only.

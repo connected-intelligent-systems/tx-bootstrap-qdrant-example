@@ -1,8 +1,5 @@
 # Database provisioning helpers
 
-These scripts are the only small part of the tx-bootstrap deployment copied
-into this example. The PostgreSQL containers mount them read-only to create the
-operator, provider, and consumer databases and roles.
-
-Developers do not need to run them directly. `make up` invokes the corresponding
-one-shot Compose services automatically.
+These scripts come from [tx-bootstrap v0.7.0](https://github.com/connected-intelligent-systems/tx-bootstrap/tree/v0.7.0/deploy/database).
+The provisioners mount them read-only and create the PostgreSQL roles and
+databases for the operator, provider and consumer during `docker compose up`.

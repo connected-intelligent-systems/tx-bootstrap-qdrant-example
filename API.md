@@ -1,10 +1,11 @@
 # Qdrant Dataspace API Cookbook
 
 This cookbook documents the API calls used by the example repository. Start the
-stack first:
+stack as described in the [README](README.md) and wait for `Bootstrap complete.`
 
 ```text
-docker compose up -d
+docker compose up -d --build
+docker compose logs -f bootstrap
 ```
 
 Bootstrap starts automatically with the Compose application. The primary
@@ -12,7 +13,7 @@ walkthrough uses the consumer portal for discovery, negotiation, and transfer,
 then passes the resulting transfer process to the local Python consumer:
 
 ```text
-python app/query_qdrant.py <transfer-process-id>
+python3 app/query_qdrant.py "<transfer-process-id>"
 ```
 
 See [README.md](README.md) for the UI walkthrough. The remaining command snippets
@@ -33,18 +34,17 @@ are an optional POSIX-shell cookbook for running the same operations directly.
 | Consumer scoped API      | `http://localhost:19282` | Consumer machine API            |
 | Consumer public gateway  | `http://localhost:19284` | Consumer public participant API |
 
-Both local portals are intentionally unauthenticated development surfaces bound
-to the host loopback interface.
+Both portals use HTTP Basic authentication with `admin` and
+`local-admin-password`. The client examples use the default loopback ports.
 
 The `provider-did` and `consumer-did` names are Docker-only names. They are
 correct in EDC request bodies because the connectors share the local public
 network. The participant data proxy can reach those internal endpoints, so
 host-side clients do not need to translate them.
 
-The operator BDRS is supporting infrastructure, not a manual step in this
-cookbook. It maps business partner numbers (BPNs) to DIDs so connectors can
+Bootstrap configures the operator BDRS. It maps business partner numbers (BPNs) to DIDs so connectors can
 resolve counterparty identities. Bootstrap registers the issuer mapping and
-onboards the provider and consumer; the operator services then provision the
+onboards the provider and consumer. The operator services then provision the
 remaining BDRS and issuer state automatically. The onboarding service also
 publishes the participant directory used by the federated catalogs.
 
@@ -68,7 +68,7 @@ consumer and provider server choices. In Swagger UI, paste a participant API
 key into **Authorize** without adding the `Bearer` prefix yourself.
 
 Each protected operation declares its required scope in `x-required-scope`.
-Missing or invalid bearer tokens return `401`; valid tokens without the required
+Missing or invalid bearer tokens return `401`. Valid tokens without the required
 scope return `403`. Direct `/management` and `/catalog` bypass paths return
 `404` through the local gateways.
 
@@ -79,10 +79,11 @@ created, rotated, or revoked with another machine token.
 
 ### Available scopes
 
-The example consumer client needs:
+The following scopes cover all consumer commands in this guide.
 
 ```text
 federated-catalog:read
+federated-catalog:sparql
 catalog:read
 contract-negotiations:read
 contract-negotiations:write
@@ -92,7 +93,7 @@ transfers:write
 data:proxy
 ```
 
-The provider publisher client needs:
+The optional provider client uses these scopes.
 
 ```text
 assets:read
@@ -105,10 +106,16 @@ contract-definitions:write
 
 ### Create a client
 
-Create a provider publisher client:
+For the seeded demo, skip the provider client and publication sections.
+Create the consumer client below and continue with the [federated catalog](#federated-catalog).
+Use the same shell for all snippets. They require curl and jq.
+
+The optional provider client can publish assets when you are testing a
+different dataset. Bootstrap has already created the IDs shown below, so
+creating them a second time can return HTTP 409.
 
 ```sh
-PROVIDER_CLIENT=$(curl -fsS \
+PROVIDER_CLIENT=$(curl -fsS -u admin:local-admin-password \
   -X POST http://localhost:29283/api/portal/api-clients \
   -H 'Content-Type: application/json' \
   -d '{
@@ -123,14 +130,14 @@ PROVIDER_CLIENT=$(curl -fsS \
     ],
     "expiresInDays": 1
   }')
-export PROVIDER_TOKEN=$(printf '%s' "$PROVIDER_CLIENT" | jq -r '.token')
-export PROVIDER_CLIENT_ID=$(printf '%s' "$PROVIDER_CLIENT" | jq -r '.client.id')
+PROVIDER_TOKEN=$(printf '%s' "$PROVIDER_CLIENT" | jq -er '.token')
+PROVIDER_CLIENT_ID=$(printf '%s' "$PROVIDER_CLIENT" | jq -er '.client.id')
 ```
 
-Create a consumer lifecycle client:
+Create a consumer client for discovery, negotiation, transfer and data access.
 
 ```sh
-CONSUMER_CLIENT=$(curl -fsS \
+CONSUMER_CLIENT=$(curl -fsS -u admin:local-admin-password \
   -X POST http://localhost:19283/api/portal/api-clients \
   -H 'Content-Type: application/json' \
   -d '{
@@ -148,8 +155,8 @@ CONSUMER_CLIENT=$(curl -fsS \
     ],
     "expiresInDays": 1
   }')
-export CONSUMER_TOKEN=$(printf '%s' "$CONSUMER_CLIENT" | jq -r '.token')
-export CONSUMER_CLIENT_ID=$(printf '%s' "$CONSUMER_CLIENT" | jq -r '.client.id')
+CONSUMER_TOKEN=$(printf '%s' "$CONSUMER_CLIENT" | jq -er '.token')
+CONSUMER_CLIENT_ID=$(printf '%s' "$CONSUMER_CLIENT" | jq -er '.client.id')
 ```
 
 The complete token is returned only by create and rotate responses. Only a hash
@@ -220,7 +227,7 @@ curl -fsS \
     ],
     "@id": "qdrant-membership-policy",
     "policy": {
-      "@type": "odrl:Set",
+      "@type": "Set",
       "permission": [{
         "action": "access",
         "constraint": {
@@ -248,7 +255,7 @@ curl -fsS \
     ],
     "@id": "qdrant-dataexchange-policy",
     "policy": {
-      "@type": "odrl:Set",
+      "@type": "Set",
       "permission": [{
         "action": "use",
         "constraint": {
@@ -330,111 +337,97 @@ curl -fsS -G \
   -H 'Accept: application/sparql-results+json' | jq .
 ```
 
-Federated catalog data is cached metadata. Request the authoritative provider
-catalog through the consumer EDC before negotiating:
+The catalog cache helps locate a dataset. Request the current offer from the
+provider before negotiating. For tx-bootstrap 0.7.0 the two local connectors
+use DSP 2025-1. Keep the following variables in the same shell.
 
 ```sh
-curl -fsS \
-  -X POST http://localhost:19282/api/management/v3/catalog/request \
-  -H "Authorization: Bearer $CONSUMER_TOKEN" \
+MGMT=http://localhost:19282/api/management/v3
+PROVIDER_DID=did:web:provider-did:BPNL00000003AYRE
+ASSET_ID=${QDRANT_ASSET_ID:-qdrant-demo-asset}
+consumer_api() {
+  curl -fsS -H "Authorization: Bearer $CONSUMER_TOKEN" "$@"
+}
+CONNECTION=$(consumer_api "$MGMT/connectordiscovery/dspversionparams" \
   -H 'Content-Type: application/json' \
-  -d '{
+  -d "$(jq -n --arg did "$PROVIDER_DID" '{
     "@context": {"@vocab": "https://w3id.org/edc/v0.0.1/ns/"},
-    "counterPartyAddress": "http://provider-did/api/v1/dsp",
-    "counterPartyId": "did:web:provider-did:BPNL00000003AYRE",
-    "protocol": "dataspace-protocol-http"
-  }' | jq .
+    counterPartyAddress: "http://provider-did/api/v1/dsp",
+    counterPartyId: $did
+  }')")
+DSP=$(printf '%s' "$CONNECTION" | jq -er '.counterPartyAddress')
+PROTOCOL=$(printf '%s' "$CONNECTION" | jq -er '.protocol')
+CATALOG=$(consumer_api "$MGMT/catalog/request" \
+  -H 'Content-Type: application/json' \
+  -d "$(jq -n --arg address "$DSP" --arg did "$PROVIDER_DID" --arg protocol "$PROTOCOL" '{
+    "@context": {"@vocab": "https://w3id.org/edc/v0.0.1/ns/"},
+    counterPartyAddress: $address, counterPartyId: $did, protocol: $protocol
+  }')")
 ```
 
-## Negotiate A Contract
+## Negotiate a contract
 
-Take the Qdrant dataset's `odrl:hasPolicy` offer from the catalog. This EDC
-version expects the target and assigner fields on the submitted offer:
+Select the offer for this asset, then add its target and the provider DID.
+If there is no offer yet, wait for bootstrap to finish and fetch the catalog
+again.
 
 ```sh
-CATALOG=$(curl -fsS \
-  -X POST http://localhost:19282/api/management/v3/catalog/request \
-  -H "Authorization: Bearer $CONSUMER_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "@context": {"@vocab": "https://w3id.org/edc/v0.0.1/ns/"},
-    "counterPartyAddress": "http://provider-did/api/v1/dsp",
-    "counterPartyId": "did:web:provider-did:BPNL00000003AYRE",
-    "protocol": "dataspace-protocol-http"
-  }')
-DATASET=$(printf '%s' "$CATALOG" | jq -c --arg id qdrant-demo-asset '
-  if type == "array" then .[0] else . end
-  | .["dcat:dataset"]
-  | if type == "array" then map(select((.["@id"] // "") == $id)) | .[0] else . end
+OFFER=$(printf '%s' "$CATALOG" | jq -ec --arg id "$ASSET_ID" --arg did "$PROVIDER_DID" '
+  [.dataset // .["dcat:dataset"]] | flatten | map(select(.["@id"] == $id)) | .[0]
+  | [.hasPolicy // .["odrl:hasPolicy"]] | flatten | .[0]
+  | select(.["@id"]) | . + {target: $id, assigner: $did}
 ')
-OFFER=$(printf '%s' "$DATASET" | jq -c --arg target qdrant-demo-asset --arg assigner BPNL00000003AYRE '
-  .["odrl:hasPolicy"] | if type == "array" then .[0] else . end
-  | . + {"odrl:target":{"@id":$target},"odrl:assigner":{"@id":$assigner}}
-')
-curl -fsS \
-  -X POST http://localhost:19282/api/management/v3/contractnegotiations \
-  -H "Authorization: Bearer $CONSUMER_TOKEN" \
+NEGOTIATION_ID=$(consumer_api "$MGMT/contractnegotiations" \
   -H 'Content-Type: application/json' \
-  -d "$(jq -n --arg address http://provider-did/api/v1/dsp \
-    --arg provider did:web:provider-did:BPNL00000003AYRE \
-    --argjson policy "$OFFER" '{
+  -d "$(jq -n --arg address "$DSP" --arg did "$PROVIDER_DID" \
+    --arg protocol "$PROTOCOL" --argjson policy "$OFFER" '{
       "@context": [
         "https://w3id.org/dspace/2025/1/odrl-profile.jsonld",
         "https://w3id.org/catenax/2025/9/policy/context.jsonld",
         {"@vocab": "https://w3id.org/edc/v0.0.1/ns/"}
       ],
       "@type": "ContractRequest",
-      "counterPartyAddress": $address,
-      "counterPartyId": $provider,
-      "protocol": "dataspace-protocol-http",
-      "policy": $policy
-    }')" | tee negotiation.json | jq .
+      counterPartyAddress: $address, counterPartyId: $did,
+      protocol: $protocol, policy: $policy
+    }')" | jq -er '.["@id"] // .id')
 ```
 
-Poll the returned negotiation ID until `FINALIZED`:
+Repeat this status check until the state is `FINALIZED` and the response
+contains an agreement ID.
 
 ```sh
-NEGOTIATION_ID=$(jq -r '.["@id"] // .id' negotiation.json)
-curl -fsS \
-  "http://localhost:19282/api/management/v3/contractnegotiations/$NEGOTIATION_ID" \
-  -H "Authorization: Bearer $CONSUMER_TOKEN" | jq .
+NEGOTIATION=$(consumer_api "$MGMT/contractnegotiations/$NEGOTIATION_ID")
+printf '%s' "$NEGOTIATION" | jq '{state, contractAgreementId}'
 ```
 
-The finalized response contains `contractAgreementId`.
+## Start a transfer
 
-## Start A Transfer
-
-Start an HTTP pull transfer using the agreement:
+Use the finalized agreement for an HTTP pull transfer.
 
 ```sh
-curl -fsS \
-  -X POST http://localhost:19282/api/management/v3/transferprocesses \
-  -H "Authorization: Bearer $CONSUMER_TOKEN" \
+AGREEMENT_ID=$(printf '%s' "$NEGOTIATION" | jq -er '.contractAgreementId')
+TRANSFER_ID=$(consumer_api "$MGMT/transferprocesses" \
   -H 'Content-Type: application/json' \
-  -d '{
-    "@context": {"@vocab": "https://w3id.org/edc/v0.0.1/ns/"},
-    "@type": "TransferRequest",
-    "counterPartyAddress": "http://provider-did/api/v1/dsp",
-    "counterPartyId": "did:web:provider-did:BPNL00000003AYRE",
-    "protocol": "dataspace-protocol-http",
-    "contractId": "agreement-id-from-finalized-negotiation",
-    "transferType": "HttpData-PULL"
-  }' | tee transfer.json | jq .
+  -d "$(jq -n --arg address "$DSP" --arg did "$PROVIDER_DID" \
+    --arg protocol "$PROTOCOL" --arg contract "$AGREEMENT_ID" '{
+      "@context": {"@vocab": "https://w3id.org/edc/v0.0.1/ns/"},
+      "@type": "TransferRequest",
+      counterPartyAddress: $address, counterPartyId: $did,
+      protocol: $protocol, contractId: $contract, transferType: "HttpData-PULL"
+    }')" | jq -er '.["@id"] // .id')
+printf '%s\n' "$TRANSFER_ID"
 ```
 
-Poll the transfer until `STARTED` or `COMPLETED`:
+Repeat this check until the transfer is `STARTED` or `COMPLETED`.
 
 ```sh
-TRANSFER_ID=$(jq -r '.["@id"] // .id' transfer.json)
-curl -fsS \
-  "http://localhost:19282/api/management/v3/transferprocesses/$TRANSFER_ID" \
-  -H "Authorization: Bearer $CONSUMER_TOKEN" | jq .
+consumer_api "$MGMT/transferprocesses/$TRANSFER_ID" | jq '{state}'
 ```
 
 ## Query Data Through The Participant Proxy
 
-Send the Qdrant request to the v0.1.6 participant data proxy using the transfer
-process ID:
+Send the Qdrant request through the participant data proxy using the transfer
+process ID. You can also use `TXB_API_KEY="$CONSUMER_TOKEN" python3 app/query_qdrant.py "$TRANSFER_ID"`.
 
 ```sh
 curl -fsS -X POST "http://localhost:19282/api/data/$TRANSFER_ID" \
@@ -484,15 +477,15 @@ Rotation is an administrator operation that replaces the token and invalidates
 the old one immediately:
 
 ```sh
-curl -fsS \
+CONSUMER_TOKEN=$(curl -fsS -u admin:local-admin-password \
   -X POST "http://localhost:19283/api/portal/api-clients/$CONSUMER_CLIENT_ID/rotate" \
-  | tee rotated-client.json | jq .
+  | jq -er .token)
 ```
 
-Use the returned `.token` as the replacement token. Revoke the client with:
+The new token is now in `CONSUMER_TOKEN`. Revoke the client when finished.
 
 ```sh
-curl -fsS \
+curl -fsS -u admin:local-admin-password \
   -X DELETE "http://localhost:19283/api/portal/api-clients/$CONSUMER_CLIENT_ID" \
   -o /dev/null -w '%{http_code}\n'
 ```
@@ -500,12 +493,12 @@ curl -fsS \
 The expected status is `204`. Listing clients never returns full tokens:
 
 ```sh
-curl -fsS \
+curl -fsS -u admin:local-admin-password \
   http://localhost:19283/api/portal/api-clients | jq .
 ```
 
 The separate onboarding route `/api/onboarding/refresh` refreshes onboarding
-state; it does not refresh participant API tokens. EDR authorization refresh is
+state. EDR authorization refresh is
 handled on demand by the participant data proxy.
 
 ## Cleanup

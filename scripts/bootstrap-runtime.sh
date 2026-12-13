@@ -39,14 +39,6 @@ step() { printf '\n=== %s ===\n' "$1"; }
 ok() { printf '  OK %s\n' "$1"; }
 fail() { printf '  FAIL %s\n' "$1" >&2; exit 1; }
 
-PGPASSWORD="${POSTGRES_PASSWORD:-password}" psql \
-    -h postgres \
-    -U "${POSTGRES_USER:-user}" \
-    -d dataspace_admin \
-    -v ON_ERROR_STOP=1 \
-    -c "DELETE FROM onboarding_cases WHERE bpn IN ('$BPN_PROVIDER', '$BPN_CONSUMER') OR requested_bpn IN ('$BPN_PROVIDER', '$BPN_CONSUMER') OR business_partner_id IN (SELECT id FROM business_partners WHERE assigned_bpn IN ('$BPN_PROVIDER', '$BPN_CONSUMER') OR requested_bpn IN ('$BPN_PROVIDER', '$BPN_CONSUMER')); DELETE FROM business_partners WHERE assigned_bpn IN ('$BPN_PROVIDER', '$BPN_CONSUMER') OR requested_bpn IN ('$BPN_PROVIDER', '$BPN_CONSUMER');" \
-    >/dev/null 2>&1 || true
-
 wait_for_health() {
     local name="$1" url="$2" attempt=0
     printf '  Waiting for %s' "$name"
@@ -82,7 +74,7 @@ wait_for_qdrant() {
 wait_for_health 'issuer IdentityHub' 'http://operator-issuer-identityhub:8081/api/check/readiness'
 wait_for_health 'provider IdentityHub' 'http://provider-identityhub:8081/api/check/readiness'
 wait_for_health 'consumer IdentityHub' 'http://consumer-identityhub:8081/api/check/readiness'
-wait_for_health 'BDRS' 'http://operator-bdrs-server:8080/api/check/startup'
+wait_for_health 'BDRS' 'http://operator-bdrs-server:8080/api/check/readiness'
 wait_for_health 'provider control plane' 'http://provider-controlplane:8080/api/check/health'
 wait_for_health 'consumer control plane' 'http://consumer-controlplane:8080/api/check/health'
 wait_for_health 'provider data plane' 'http://provider-dataplane:8080/api/check/startup'
@@ -259,6 +251,10 @@ case "$status" in 200|204|409) ok 'Qdrant contract definition' ;; *) fail "contr
 onboard() {
     local label="$1" name="$2" bpn="$3" did="$4" dsp="$5" credentials="$6" gateway="$7"
     local body response registration_token status onboarded attempt
+    if curl -fsS "$gateway/api/onboarding/state" | jq -e '.onboarded == true' >/dev/null; then
+        ok "$label already onboarded"
+        return
+    fi
     body="$(jq -n --arg name "$name" --arg bpn "$bpn" --arg did "$did" --arg dsp "$dsp" --arg credentials "$credentials" '{
       legalName: $name, legalForm: "GmbH", registeredAddress: "Local Bootstrap Address", country: "DE",
       taxId: "", commercialRegisterNumber: "", website: "", contactEmail: ($bpn + "@local.test"),
@@ -273,7 +269,7 @@ onboard() {
         -H 'Content-Type: application/json' -d "$(jq -n --arg token "$registration_token" '{registrationToken:$token}')")"
     [ "$status" = 200 ] || fail "$label invite attachment returned HTTP $status"
     attempt=0
-    while [ "$attempt" -lt 30 ]; do
+    while [ "$attempt" -lt 90 ]; do
         onboarded="$(curl -sfS "$gateway/api/onboarding/state" | jq -r '.onboarded // false')"
         if [ "$onboarded" = true ]; then
             ok "$label onboarding"

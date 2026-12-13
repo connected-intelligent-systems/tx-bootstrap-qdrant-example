@@ -3,15 +3,15 @@
   "info": {
     "title": "tx-bootstrap Participant API",
     "version": "1.0.0",
-    "description": "Participant-facing API for scoped API clients. It exposes only the operations listed here; other native EDC management operations are rejected by the gateway.",
+    "description": "DFKI adapted the Tractus-X EDC control-plane API for tx-bootstrap. This gateway selects operations, remaps paths, changes authentication and responses, and adds catalog and proxy APIs for scoped clients. Other native management operations are rejected. The Qdrant example replaces the server list with the consumer and provider gateway paths.",
     "license": {
       "name": "The Apache License, Version 2.0",
       "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
     }
   },
   "externalDocs": {
-    "description": "Tractus-X EDC 0.12.1 control-plane API documentation",
-    "url": "https://eclipse-tractusx.github.io/tractusx-edc/openapi/control-plane-api/0.12.1/"
+    "description": "Tractus-X EDC 0.12.3 control-plane API documentation",
+    "url": "https://eclipse-tractusx.github.io/tractusx-edc/openapi/control-plane-api/0.12.3/"
   },
   "servers": [
     {
@@ -90,6 +90,111 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CatalogV3"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "apiClientToken": []
+          }
+        ],
+        "x-required-scope": "catalog:read"
+      }
+    },
+    "/api/management/v3/connectordiscovery/dspversionparams": {
+      "post": {
+        "tags": [
+          "Connector Discovery"
+        ],
+        "description": "Discover supported connector parameters for a given connector endpoint.",
+        "operationId": "discoverDspVersionParamsV3",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorParamsDiscoveryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A list of connector parameters for the DSP version to use with the given connector.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorParamsDiscoveryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request body was malformed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiErrorDetail_1"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid API-client token is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The API client does not have the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The operation or resource is not exposed by this participant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Discovery failed due to an internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiErrorDetail_1"
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Discovery failed due to connection issues to counter party",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiErrorDetail_1"
+                  }
                 }
               }
             }
@@ -3327,6 +3432,133 @@
         "x-required-scope": "federated-catalog:read"
       }
     },
+    "/api/federated-catalog/v1/refresh": {
+      "post": {
+        "tags": [
+          "Federated Catalog"
+        ],
+        "summary": "Refresh all partner catalogs now",
+        "description": "Schedules an immediate crawl of all active participants instead of waiting for their next refresh. Participants refreshed within the last 30 seconds are skipped. The crawls run in the background; poll the participant crawl state for the results.",
+        "operationId": "refreshFederatedCatalog",
+        "responses": {
+          "202": {
+            "description": "Participants scheduled for a crawl.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FederatedRefreshResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid API-client token is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The API client does not have the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The operation or resource is not exposed by this participant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "apiClientToken": []
+          }
+        ],
+        "x-required-scope": "federated-catalog:read"
+      }
+    },
+    "/api/federated-catalog/v1/participants/{bpn}/refresh": {
+      "post": {
+        "tags": [
+          "Federated Catalog"
+        ],
+        "summary": "Refresh one partner's catalog now",
+        "description": "Schedules an immediate crawl of one participant, for example to retry after an error. A participant refreshed within the last 30 seconds is not scheduled again.",
+        "operationId": "refreshFederatedCatalogParticipant",
+        "parameters": [
+          {
+            "name": "bpn",
+            "in": "path",
+            "required": true,
+            "description": "Business partner number of the participant.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Participants scheduled for a crawl.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FederatedRefreshResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid API-client token is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The API client does not have the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The operation or resource is not exposed by this participant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "apiClientToken": []
+          }
+        ],
+        "x-required-scope": "federated-catalog:read"
+      }
+    },
     "/api/federated-catalog/v1/sparql": {
       "get": {
         "tags": [
@@ -5222,6 +5454,87 @@
           }
         }
       },
+      "ConnectorParamsDiscoveryRequest": {
+        "required": [
+          "@context",
+          "counterPartyAddress",
+          "counterPartyId"
+        ],
+        "type": "object",
+        "properties": {
+          "@context": {
+            "type": "object"
+          },
+          "@type": {
+            "type": "string",
+            "example": "https://w3id.org/tractusx/v0.0.1/ns/ConnectorParamsDiscoveryRequest"
+          },
+          "counterPartyAddress": {
+            "type": "string"
+          },
+          "counterPartyId": {
+            "type": "string"
+          }
+        },
+        "description": "Note: In former versions, the property 'counterPartyId' was named 'bpnl', for convenience this value is still allowed",
+        "example": {
+          "@context": {
+            "edc": "https://w3id.org/edc/v0.0.1/ns/",
+            "tx": "https://w3id.org/tractusx/v0.0.1/ns/"
+          },
+          "@type": "tx:ConnectorParamsDiscoveryRequest",
+          "edc:counterPartyId": "BPNL1234567890",
+          "edc:counterPartyAddress": "https://provider.domain.com/api/dsp"
+        }
+      },
+      "ConnectorParamsDiscoveryResponse": {
+        "type": "object",
+        "properties": {
+          "context": {
+            "type": "object"
+          },
+          "counterPartyAddress": {
+            "type": "string"
+          },
+          "counterPartyId": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          }
+        },
+        "example": {
+          "@context": {
+            "edc": "https://w3id.org/edc/v0.0.1/ns/"
+          },
+          "edc:counterPartyId": "did:web:one-example.com",
+          "edc:counterPartyAddress": "https://provider.domain.com/api/dsp/2025-1",
+          "edc:protocol": "dataspace-protocol-http:2025-1"
+        }
+      },
+      "ApiErrorDetail_1": {
+        "type": "object",
+        "properties": {
+          "invalidValue": {
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "example": {
+          "path": "path",
+          "message": "message",
+          "type": "type",
+          "invalidValue": "{}"
+        }
+      },
       "DatasetRequestV3": {
         "type": "object",
         "properties": {
@@ -5609,29 +5922,6 @@
               }
             ]
           }
-        }
-      },
-      "ApiErrorDetail_1": {
-        "type": "object",
-        "properties": {
-          "invalidValue": {
-            "type": "object"
-          },
-          "message": {
-            "type": "string"
-          },
-          "path": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string"
-          }
-        },
-        "example": {
-          "path": "path",
-          "message": "message",
-          "type": "type",
-          "invalidValue": "{}"
         }
       },
       "List": {
@@ -6490,6 +6780,21 @@
           }
         }
       },
+      "FederatedRefreshResult": {
+        "type": "object",
+        "required": [
+          "scheduled"
+        ],
+        "properties": {
+          "scheduled": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "BPNs of the participants scheduled for a crawl."
+          }
+        }
+      },
       "FederatedParticipantPage": {
         "type": "object",
         "required": [
@@ -6551,8 +6856,8 @@
   ],
   "x-upstream": {
     "distribution": "Tractus-X EDC",
-    "distributionVersion": "0.12.1",
+    "distributionVersion": "0.12.3",
     "eclipseEdcManagementApiVersion": "3.1.4",
-    "openApi": "https://eclipse-tractusx.github.io/tractusx-edc/openapi/control-plane-api/0.12.1/control-plane.yaml"
+    "openApi": "https://eclipse-tractusx.github.io/tractusx-edc/openapi/control-plane-api/0.12.3/control-plane.yaml"
   }
 }
